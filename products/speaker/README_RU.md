@@ -18,8 +18,25 @@
 
 ### Требования к ESP‑IDF
 
+- **Важно**: Пример требует ESP‑IDF версии **5.5.0 или выше**. Версия 5.4 и ниже не поддерживаются.
 - Пример поддерживает ветку IDF release/v5.5 и более новые. По умолчанию он работает на IDF release/v5.5.  
 - Пожалуйста, следуйте [руководству по программированию ESP‑IDF](https://docs.espressif.com/projects/esp-idf/zh_CN/latest/esp32/get-started/index.html) для настройки среды разработки. **Настоятельно рекомендуется** [собрать свой первый проект](https://docs.espressif.com/projects/esp-idf/zh_CN/latest/esp32/get-started/index.html#build-your-first-project), чтобы познакомиться с ESP‑IDF и убедиться, что среда настроена корректно.
+
+**Если у вас установлена версия ESP‑IDF ниже 5.5**, необходимо обновить ESP‑IDF:
+
+```bash
+cd ~/esp/esp-idf
+git fetch
+git checkout release/v5.5
+git submodule update --recursive
+./install.sh
+```
+
+После обновления активируйте новую версию:
+
+```bash
+source ~/esp/esp-idf/export.sh
+```
 
 ### Получение репозитория esp-brookesia
 
@@ -27,11 +44,38 @@
 
 ```bash
 git clone https://github.com/espressif/esp-brookesia.git
+cd esp-brookesia/products/speaker
 ```
 
 ### Конфигурация
 
-Запустите `idf.py menuconfig` > `Example Configuration`, чтобы настроить параметры, связанные с COZE.
+**Важно**: Настройка Coze API является **опциональной**. Проект может работать без Coze API и без файлов `bot_setting.json` и `private_key.pem`. Если у вас нет доступа к китайскому Coze API, вы можете просто пропустить эту настройку.
+
+Если вы хотите использовать Coze API, перейдите в директорию проекта и запустите `idf.py menuconfig` > `Example Configuration`, чтобы настроить параметры, связанные с COZE:
+
+```bash
+cd products/speaker
+idf.py menuconfig
+```
+
+**Для работы без Coze API:**
+
+Есть два варианта:
+
+1. **Использовать OpenAI API вместо Coze:**
+   - Включите опцию `EXAMPLE_OPENAI_AGENT_ENABLE` в menuconfig
+   - Укажите ваш OpenAI API ключ в `EXAMPLE_OPENAI_AGENT_API_KEY`
+   - Настройте модель, голос и другие параметры
+   - **Примечание**: Базовая интеграция OpenAI реализована, но требует доработки для полной функциональности:
+     - Конвертация аудио из G711A в формат для Whisper API
+     - Реализация отправки запросов к OpenAI API (Whisper, Chat Completions, TTS)
+     - Обработка ответов и воспроизведение аудио
+
+2. **Работать без AI-агента:**
+   - Не нужно создавать файлы `bot_setting.json` и `private_key.pem` на SD-карте
+   - Не нужно включать опцию `EXAMPLE_COZE_AGENT_ENABLE_DEFAULT_CONFIG` в menuconfig
+   - Не нужно включать опцию `EXAMPLE_OPENAI_AGENT_ENABLE` в menuconfig
+   - Проект будет работать, но функции голосового взаимодействия с AI-агентом будут недоступны
 
 См. раздел «Начало работы – Режим разработчика» в [руководстве пользователя EchoEar](https://espressif.craft.me/BBkCPR3ZaoLCV8) для получения сведений о соответствующих параметрах.
 
@@ -39,9 +83,10 @@ git clone https://github.com/espressif/esp-brookesia.git
 
 ### Сборка и прошивка примера
 
-Соберите проект и прошейте его в плату, затем запустите монитор порта, чтобы смотреть вывод по UART (подставьте вместо `PORT` имя последовательного порта вашей платы):
+Убедитесь, что вы находитесь в директории `products/speaker`, затем соберите проект и прошейте его в плату, затем запустите монитор порта, чтобы смотреть вывод по UART (подставьте вместо `PORT` имя последовательного порта вашей платы):
 
-```c
+```bash
+cd products/speaker
 idf.py -p PORT flash monitor
 ```
 

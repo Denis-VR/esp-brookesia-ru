@@ -67,4 +67,63 @@ menu "Example Configuration"
         endif
     endif
 
+    menuconfig EXAMPLE_OPENAI_AGENT_ENABLE
+        bool "Enable OpenAI agent (instead of Coze)"
+        default n
+        help
+            Enable OpenAI API integration instead of Coze API.
+            When enabled, you can use OpenAI API for voice interaction.
+
+    if EXAMPLE_OPENAI_AGENT_ENABLE
+
+        config EXAMPLE_OPENAI_AGENT_API_KEY
+            string "OpenAI API Key"
+            default ""
+            help
+                Your OpenAI API key. Get it from https://platform.openai.com/api-keys
+
+        config EXAMPLE_OPENAI_AGENT_MODEL
+            string "OpenAI Model"
+            default "gpt-3.5-turbo"
+            help
+                OpenAI model to use (e.g., gpt-3.5-turbo, gpt-4)
+
+        config EXAMPLE_OPENAI_AGENT_VOICE_MODEL
+            string "OpenAI TTS Model"
+            default "tts-1"
+            help
+                OpenAI TTS model (tts-1 or tts-1-hd)
+
+        config EXAMPLE_OPENAI_AGENT_VOICE_NAME
+            string "OpenAI Voice Name"
+            default "alloy"
+            help
+                OpenAI voice name (alloy, echo, fable, onyx, nova, shimmer)
+
+        config EXAMPLE_OPENAI_AGENT_SYSTEM_PROMPT
+            string "OpenAI System Prompt"
+            default "You are a helpful AI assistant."
+            help
+                System prompt for the AI assistant
+
+        config EXAMPLE_OPENAI_AGENT_BASE_URL
+            string "OpenAI API Base URL"
+            default "https://api.openai.com/v1"
+            help
+                Base URL for OpenAI API (can be changed for custom endpoints)
+
+        config EXAMPLE_OPENAI_AGENT_ROBOT_NAME
+            string "Robot Name"
+            default "AI Assistant"
+            help
+                Name of the AI assistant
+
+        config EXAMPLE_OPENAI_AGENT_ROBOT_DESCRIPTION
+            string "Robot Description"
+            default "A helpful AI assistant powered by OpenAI"
+            help
+                Description of the AI assistant
+
+    endif
+
 endmenu

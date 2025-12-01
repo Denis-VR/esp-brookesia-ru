@@ -8,6 +8,7 @@
 #include "private/esp_brookesia_ai_agent_utils.hpp"
 #include "esp_coze_chat.h"
 #include "coze_chat_app.hpp"
+#include "openai_chat_app.hpp"
 #include "audio_processor.h"
 #include "function_calling.hpp"
 #include "esp_brookesia_ai_agent.hpp"
@@ -60,6 +61,42 @@ bool Agent::configCozeAgentConfig(CozeChatAgentInfo &agent_info, std::vector<Coz
 #endif
     }
 
+    _agent_type = AgentType::Coze;
+    return true;
+}
+
+bool Agent::configOpenAIAgentConfig(OpenAIChatAgentInfo &agent_info, OpenAIChatRobotInfo &robot_info)
+{
+    ESP_UTILS_LOG_TRACE_GUARD_WITH_THIS();
+
+    ESP_UTILS_CHECK_FALSE_RETURN(!_flags.is_begun, false, "Should be called before `begin()`");
+
+    _openai_agent_info = agent_info;
+    _openai_robot_info = robot_info;
+
+    if (_openai_agent_info.base_url.empty()) {
+        _openai_agent_info.base_url = "https://api.openai.com/v1";
+    }
+
+    if (_openai_agent_info.voice_model.empty()) {
+        _openai_agent_info.voice_model = "tts-1";
+    }
+
+    if (_openai_agent_info.voice_name.empty()) {
+        _openai_agent_info.voice_name = "alloy";
+    }
+
+    if (_openai_agent_info.model.empty()) {
+        _openai_agent_info.model = "gpt-3.5-turbo";
+    }
+
+    ESP_UTILS_CHECK_FALSE_RETURN(_openai_agent_info.isValid(), false, "Invalid OpenAI chat info");
+#if ESP_UTILS_CONF_LOG_LEVEL == ESP_UTILS_LOG_LEVEL_DEBUG
+    _openai_agent_info.dump();
+    _openai_robot_info.dump();
+#endif
+
+    _agent_type = AgentType::OpenAI;
     return true;
 }
 
@@ -82,14 +119,23 @@ bool Agent::begin()
         }
     });
 
-    _connections.push_back(coze_chat_error_signal.connect([this](int code) {
-        ESP_UTILS_LOG_TRACE_GUARD_WITH_THIS();
+    // Connect signals based on agent type
+    if (_agent_type == AgentType::Coze) {
+        _connections.push_back(coze_chat_error_signal.connect([this](int code) {
+            ESP_UTILS_LOG_TRACE_GUARD_WITH_THIS();
 
-        if (code == COZE_CHAT_ERROR_CODE_INSUFFICIENT_CREDITS_BALANCE_1 ||
-                code == COZE_CHAT_ERROR_CODE_INSUFFICIENT_CREDITS_BALANCE_2) {
-            _flags.is_coze_error = true;
-        }
-    }));
+            if (code == COZE_CHAT_ERROR_CODE_INSUFFICIENT_CREDITS_BALANCE_1 ||
+                    code == COZE_CHAT_ERROR_CODE_INSUFFICIENT_CREDITS_BALANCE_2) {
+                _flags.is_coze_error = true;
+            }
+        }));
+    } else if (_agent_type == AgentType::OpenAI) {
+        _connections.push_back(openai_chat_error_signal.connect([this](int code) {
+            ESP_UTILS_LOG_TRACE_GUARD_WITH_THIS();
+            // Handle OpenAI errors if needed
+            ESP_UTILS_LOGE("OpenAI error code: %d", code);
+        }));
+    }
 
     {
         esp_utils::thread_config_guard thread_config(esp_utils::ThreadConfig{
@@ -166,7 +212,11 @@ bool Agent::pause()
         return true;
     }
 
-    coze_chat_app_pause();
+    if (_agent_type == AgentType::Coze) {
+        coze_chat_app_pause();
+    } else if (_agent_type == AgentType::OpenAI) {
+        openai_chat_app_pause();
+    }
     _flags.is_paused = true;
 
     return true;
@@ -181,7 +231,11 @@ bool Agent::resume()
         return true;
     }
 
-    coze_chat_app_resume();
+    if (_agent_type == AgentType::Coze) {
+        coze_chat_app_resume();
+    } else if (_agent_type == AgentType::OpenAI) {
+        openai_chat_app_resume();
+    }
     _flags.is_paused = false;
 
     return true;
@@ -392,22 +446,31 @@ bool Agent::processChatEvent(const ChatEvent &event)
             esp_utils::value_guard chat_state_guard(_chat_state);
             chat_state_guard.set(ChatStateIniting);
 
-            bool is_coze_agent_info_valid = true;
-            if (!_agent_info.isValid() || _robot_infos.empty()) {
-                is_coze_agent_info_valid = false;
-            }
-            for (const auto &robot_info : _robot_infos) {
-                if (!robot_info.isValid()) {
-                    is_coze_agent_info_valid = false;
-                    break;
+            bool is_agent_info_valid = false;
+            if (_agent_type == AgentType::Coze) {
+                is_agent_info_valid = _agent_info.isValid() && !_robot_infos.empty();
+                for (const auto &robot_info : _robot_infos) {
+                    if (!robot_info.isValid()) {
+                        is_agent_info_valid = false;
+                        break;
+                    }
                 }
-            }
-            if (!is_coze_agent_info_valid) {
+                if (!is_agent_info_valid) {
+                    chat_event_process_special_signal(ChatEventSpecialSignalType::InitInvalidConfig);
+                    ESP_UTILS_CHECK_FALSE_RETURN(false, false, "Coze agent info init failed");
+                }
+                ESP_UTILS_CHECK_FALSE_RETURN(coze_chat_app_init() == ESP_OK, false, "Init Coze chat failed");
+            } else if (_agent_type == AgentType::OpenAI) {
+                is_agent_info_valid = _openai_agent_info.isValid() && _openai_robot_info.isValid();
+                if (!is_agent_info_valid) {
+                    chat_event_process_special_signal(ChatEventSpecialSignalType::InitInvalidConfig);
+                    ESP_UTILS_CHECK_FALSE_RETURN(false, false, "OpenAI agent info init failed");
+                }
+                ESP_UTILS_CHECK_FALSE_RETURN(openai_chat_app_init() == ESP_OK, false, "Init OpenAI chat failed");
+            } else {
                 chat_event_process_special_signal(ChatEventSpecialSignalType::InitInvalidConfig);
-                ESP_UTILS_CHECK_FALSE_RETURN(false, false, "Coze agent info init failed");
+                ESP_UTILS_CHECK_FALSE_RETURN(false, false, "No agent type configured");
             }
-
-            ESP_UTILS_CHECK_FALSE_RETURN(coze_chat_app_init() == ESP_OK, false, "Init chat failed");
 
             chat_state_guard.set(ChatStateInited);
             chat_state_guard.release();
@@ -425,7 +488,11 @@ bool Agent::processChatEvent(const ChatEvent &event)
             esp_utils::value_guard chat_state_guard(_chat_state);
             chat_state_guard.set(ChatStateStopping);
 
-            ESP_UTILS_CHECK_FALSE_RETURN(coze_chat_app_stop() == ESP_OK, false, "Stop chat failed");
+            if (_agent_type == AgentType::Coze) {
+                ESP_UTILS_CHECK_FALSE_RETURN(coze_chat_app_stop() == ESP_OK, false, "Stop Coze chat failed");
+            } else if (_agent_type == AgentType::OpenAI) {
+                ESP_UTILS_CHECK_FALSE_RETURN(openai_chat_app_stop() == ESP_OK, false, "Stop OpenAI chat failed");
+            }
 
             chat_state_guard.set(ChatStateStopped);
             chat_state_guard.release();
@@ -451,22 +518,34 @@ bool Agent::processChatEvent(const ChatEvent &event)
             _flags.is_coze_error = false;
             int retry_count = 0;
             const int max_retries = CHAT_EVENT_COZE_START_REPEAT_TIMEOUT_MS / 1000;
-            while ((retry_count < max_retries) && !_flags.is_coze_error) {
-                if (coze_chat_app_start(_agent_info, _robot_infos[_robot_index]) == ESP_OK) {
-                    break;
+            esp_err_t start_result = ESP_FAIL;
+            
+            if (_agent_type == AgentType::Coze) {
+                while ((retry_count < max_retries) && !_flags.is_coze_error) {
+                    if (coze_chat_app_start(_agent_info, _robot_infos[_robot_index]) == ESP_OK) {
+                        start_result = ESP_OK;
+                        break;
+                    }
+                    ESP_UTILS_LOGE("Start Coze chat failed, retry %d/%d", retry_count + 1, max_retries);
+                    retry_count++;
+                    if (retry_count < max_retries) {
+                        boost::this_thread::sleep_for(boost::chrono::milliseconds(1000));
+                    }
                 }
-                ESP_UTILS_LOGE("Start chat failed, retry %d/%d", retry_count + 1, max_retries);
-                retry_count++;
-                if (retry_count < max_retries) {
-                    boost::this_thread::sleep_for(boost::chrono::milliseconds(1000));
+                ESP_UTILS_CHECK_FALSE_RETURN(!_flags.is_coze_error, false, "Coze error");
+            } else if (_agent_type == AgentType::OpenAI) {
+                start_result = openai_chat_app_start(_openai_agent_info, _openai_robot_info);
+                if (start_result != ESP_OK) {
+                    ESP_UTILS_LOGE("Start OpenAI chat failed");
                 }
             }
 
-            ESP_UTILS_CHECK_FALSE_RETURN(!_flags.is_coze_error, false, "Coze error");
-
-            if (retry_count >= max_retries) {
+            if (_agent_type == AgentType::Coze && retry_count >= max_retries) {
                 chat_event_process_special_signal(ChatEventSpecialSignalType::StartMaxRetry);
                 ESP_UTILS_CHECK_FALSE_RETURN(false, false, "Start chat failed after %d retries", max_retries);
+            }
+            if (_agent_type == AgentType::OpenAI && start_result != ESP_OK) {
+                ESP_UTILS_CHECK_FALSE_RETURN(false, false, "Start OpenAI chat failed");
             }
 
             chat_state_guard.set(ChatStateStarted);
@@ -484,7 +563,11 @@ bool Agent::processChatEvent(const ChatEvent &event)
         esp_utils::value_guard chat_state_guard(_chat_state);
         chat_state_guard.set(ChatStateSleeping);
 
-        coze_chat_app_sleep();
+        if (_agent_type == AgentType::Coze) {
+            coze_chat_app_sleep();
+        } else if (_agent_type == AgentType::OpenAI) {
+            openai_chat_app_sleep();
+        }
 
         chat_state_guard.set(ChatStateSlept);
         chat_state_guard.release();
@@ -500,7 +583,11 @@ bool Agent::processChatEvent(const ChatEvent &event)
         esp_utils::value_guard chat_state_guard(_chat_state);
         chat_state_guard.set(ChatStateWaking);
 
-        coze_chat_app_wakeup();
+        if (_agent_type == AgentType::Coze) {
+            coze_chat_app_wakeup();
+        } else if (_agent_type == AgentType::OpenAI) {
+            openai_chat_app_wakeup();
+        }
 
         chat_state_guard.set(ChatStateWaked);
         chat_state_guard.release();

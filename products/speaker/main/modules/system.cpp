@@ -20,6 +20,8 @@
 #include "esp_lib_utils.h"
 #include "coze_agent_config.h"
 #include "coze_agent_config_default.h"
+#include "openai_agent_config_default.h"
+#include "openai_chat_app.hpp"
 #include "usb_msc.h"
 #include "system.hpp"
 
@@ -69,7 +71,11 @@ static TouchSensor touch_sensor;
 
 static std::string to_lower(const std::string &input);
 static std::string get_before_space(const std::string &input);
+#if OPENAI_AGENT_ENABLE
+static bool load_openai_agent_config();
+#else
 static bool load_coze_agent_config();
+#endif
 static bool check_whether_enter_developer_mode();
 static void touch_btn_event_cb(void *button_handle, void *usr_data);
 static void touch_sensor_switch();
@@ -94,10 +100,16 @@ bool system_init()
     ESP_UTILS_CHECK_FALSE_RETURN(touch_sensor.init(), false, "Touch sensor init failed");
     ESP_UTILS_CHECK_FALSE_RETURN(check_whether_enter_developer_mode(), false, "Check whether enter developer mode failed");
 
-    /* Load coze agent config */
+    /* Load agent config (Coze or OpenAI) */
+#if OPENAI_AGENT_ENABLE
+    if (!load_openai_agent_config()) {
+        ESP_UTILS_LOGE("Load OpenAI agent config failed");
+    }
+#else
     if (!load_coze_agent_config()) {
         ESP_UTILS_LOGE("Load coze agent config failed");
     }
+#endif
 
     /* Try using a stylesheet that corresponds to the resolution */
     std::unique_ptr<Stylesheet> stylesheet;
@@ -517,16 +529,55 @@ static bool load_coze_agent_config()
         });
 #endif // COZE_AGENT_BOT2_ENABLE
 #else
-        ESP_UTILS_CHECK_FALSE_RETURN(false, false, "Failed to read bot config");
+        // Coze agent config is optional - if not found and default config is disabled, 
+        // just skip Coze initialization and continue without it
+        ESP_UTILS_LOGW("Coze agent config not found and default config is disabled. Continuing without Coze API.");
+        return true;
 #endif // COZE_AGENT_ENABLE_DEFAULT_CONFIG
     }
 
+    // Only configure Coze agent if we have valid configuration
+    if (!agent_info.app_id.empty() || !robot_infos.empty()) {
+        ESP_UTILS_CHECK_FALSE_RETURN(
+            Agent::requestInstance()->configCozeAgentConfig(agent_info, robot_infos), false, "Config coze agent failed"
+        );
+    } else {
+        ESP_UTILS_LOGW("Coze agent config is empty. Continuing without Coze API.");
+    }
+
+    return true;
+}
+
+#if OPENAI_AGENT_ENABLE
+static bool load_openai_agent_config()
+{
+    ESP_UTILS_LOG_TRACE_GUARD();
+
+    OpenAIChatAgentInfo agent_info = {};
+    OpenAIChatRobotInfo robot_info = {};
+
+    agent_info.api_key = OPENAI_AGENT_API_KEY;
+    agent_info.model = OPENAI_AGENT_MODEL;
+    agent_info.voice_model = OPENAI_AGENT_VOICE_MODEL;
+    agent_info.voice_name = OPENAI_AGENT_VOICE_NAME;
+    agent_info.system_prompt = OPENAI_AGENT_SYSTEM_PROMPT;
+    agent_info.base_url = OPENAI_AGENT_BASE_URL;
+
+    robot_info.name = OPENAI_AGENT_ROBOT_NAME;
+    robot_info.description = OPENAI_AGENT_ROBOT_DESCRIPTION;
+
+    if (!agent_info.isValid() || !robot_info.isValid()) {
+        ESP_UTILS_LOGE("Invalid OpenAI agent config");
+        return false;
+    }
+
     ESP_UTILS_CHECK_FALSE_RETURN(
-        Agent::requestInstance()->configCozeAgentConfig(agent_info, robot_infos), false, "Config coze agent failed"
+        Agent::requestInstance()->configOpenAIAgentConfig(agent_info, robot_info), false, "Config OpenAI agent failed"
     );
 
     return true;
 }
+#endif
 
 static void _usb_serial_jtag_phy_init()
 {

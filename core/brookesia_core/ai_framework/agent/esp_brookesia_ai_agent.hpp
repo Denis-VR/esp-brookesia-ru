@@ -14,6 +14,7 @@
 #include "boost/thread.hpp"
 #include "boost/signals2.hpp"
 #include "coze_chat_app.hpp"
+#include "openai_chat_app.hpp"
 #include "audio_processor.h"
 #include "function_calling.hpp"
 
@@ -64,6 +65,7 @@ public:
     ~Agent();
 
     bool configCozeAgentConfig(CozeChatAgentInfo &agent_info, std::vector<CozeChatRobotInfo> &robot_infos);
+    bool configOpenAIAgentConfig(OpenAIChatAgentInfo &agent_info, OpenAIChatRobotInfo &robot_info);
 
     bool begin();
     bool del();
@@ -121,8 +123,17 @@ private:
     } _flags = {};
     std::mutex _mutex;
 
+    enum class AgentType {
+        None,
+        Coze,
+        OpenAI
+    };
+    
+    AgentType _agent_type = AgentType::None;
     CozeChatAgentInfo _agent_info = {};
     std::vector<CozeChatRobotInfo> _robot_infos;
+    OpenAIChatAgentInfo _openai_agent_info = {};
+    OpenAIChatRobotInfo _openai_robot_info = {};
     int _robot_index = 0;
 
     ChatState _chat_state = ChatState::ChatStateDeinit;
