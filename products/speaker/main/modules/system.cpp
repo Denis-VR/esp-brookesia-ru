@@ -698,10 +698,16 @@ static void touch_btn_event_cb(void *button_handle, void *usr_data)
             if (_agent->isChatState(Agent::ChatState::ChatStateSlept)) {
                 ESP_UTILS_LOGI("Chat Wake up");
                 audio_gmf_trigger_wakeup();
+                ESP_UTILS_CHECK_FALSE_EXIT(_agent->sendChatEvent(Agent::ChatEvent::WakeUp), "Send chat event wakeup failed");
             } else if (ai_buddy->isSpeaking()) {
                 ESP_UTILS_LOGI("Chat interrupt");
+#if OPENAI_AGENT_ENABLE
+                openai_chat_response_signal();
+                openai_chat_app_interrupt();
+#else
                 coze_chat_response_signal();
                 coze_chat_app_interrupt();
+#endif
             }
         } else {
             ESP_UTILS_LOGI("Chat nothing to do");

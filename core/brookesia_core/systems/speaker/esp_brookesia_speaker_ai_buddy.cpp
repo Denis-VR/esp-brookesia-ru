@@ -11,6 +11,8 @@
 #endif
 #include "private/esp_brookesia_speaker_utils.hpp"
 #include "esp_brookesia_speaker_ai_buddy.hpp"
+#include "agent/coze_chat_app.hpp"
+#include "agent/openai_chat_app.hpp"
 
 #define AUDIO_EVENT_THREAD_NAME                 "audio_event"
 #define AUDIO_EVENT_THREAD_STACK_SIZE           (10 * 1024)
@@ -364,6 +366,99 @@ bool AI_Buddy::begin(const Data &data)
                 AUDIO_COZE_ERROR_INSUFFICIENT_CREDITS_BALANCE_REPEAT_INTERVAL_MS
             });
         }
+    }));
+    // Connect OpenAI signals to the same handlers
+    _agent_connections.push_back(openai_chat_response_signal.connect([this]() {
+        ESP_UTILS_LOG_TRACE_GUARD();
+
+        if (!isWiFiValid()) {
+            return;
+        }
+
+        ESP_UTILS_CHECK_FALSE_EXIT(playRandomAudio(_response_audios), "Play random audio failed");
+    }));
+    _agent_connections.push_back(openai_chat_wake_up_signal.connect([this](bool is_wake_up) {
+        ESP_UTILS_LOG_TRACE_GUARD();
+
+        ESP_UTILS_LOGD("Param: is_wake_up(%d)", is_wake_up);
+
+        if (!isWiFiValid()) {
+            return;
+        }
+
+        boost::thread([this, is_wake_up]() {
+            if (is_wake_up) {
+                ESP_UTILS_CHECK_FALSE_EXIT(expression.setEmoji("neutral"), "Set emoji failed");
+                if (_agent->hasChatState(Agent::_ChatStateSleep)) {
+                    ESP_UTILS_CHECK_FALSE_EXIT(
+                        _agent->sendChatEvent(Agent::ChatEvent::WakeUp), "Send chat event wake up failed"
+                    );
+                }
+            } else {
+                if (!_agent->hasChatState(Agent::_ChatStateSleep)) {
+                    if (!playRandomAudio(_sleep_audios)) {
+                        ESP_UTILS_LOGW("Play sleep audio failed");
+                    }
+                    ESP_UTILS_CHECK_FALSE_EXIT(
+                        _agent->sendChatEvent(Agent::ChatEvent::Sleep), "Send chat event sleep failed"
+                    );
+                }
+            }
+        }).detach();
+    }));
+    _agent_connections.push_back(openai_chat_emoji_signal.connect([this](const std::string & emoji) {
+        ESP_UTILS_LOG_TRACE_GUARD();
+
+        ESP_UTILS_LOGI("Emoji: %s", emoji.c_str());
+        bool immediate = false;
+        if (emoji != "neutral") {
+            immediate = true;
+        }
+        boost::thread([this, emoji, immediate]() {
+            ESP_UTILS_CHECK_FALSE_EXIT(
+                expression.setEmoji(emoji, {.immediate = immediate}, {.immediate = immediate}), "Set emoji failed"
+            );
+        }).detach();
+    }));
+    _agent_connections.push_back(openai_chat_speaking_signal.connect([this](bool is_speaking) {
+        ESP_UTILS_LOG_TRACE_GUARD();
+
+        if (!isWiFiValid()) {
+            return;
+        }
+
+        ESP_UTILS_LOGI("Speaking: %s", is_speaking ? "true" : "false");
+        if (!is_speaking && isWiFiValid()) {
+            boost::thread([this]() {
+                ESP_UTILS_CHECK_FALSE_EXIT(
+                    expression.setEmoji("neutral", {.immediate = false}, {.immediate = false}), "Set emoji failed"
+                );
+            }).detach();
+        }
+        _flags.is_speaking = is_speaking;
+    }));
+    _agent_connections.push_back(openai_chat_websocket_disconnected_signal.connect([this]() {
+        ESP_UTILS_LOG_TRACE_GUARD();
+
+        if (!isWiFiValid()) {
+            return;
+        }
+
+        if (_agent->hasChatState(Agent::_ChatStateStart)) {
+            ESP_UTILS_CHECK_FALSE_EXIT(
+                _agent->sendChatEvent(Agent::ChatEvent::Stop), "Send chat event stop failed"
+            );
+        }
+        if (isWiFiValid()) {
+            ESP_UTILS_CHECK_FALSE_EXIT(
+                _agent->sendChatEvent(Agent::ChatEvent::Start, false), "Send chat event start failed"
+            );
+        }
+    }));
+    _agent_connections.push_back(openai_chat_error_signal.connect([this](int code) {
+        ESP_UTILS_LOG_TRACE_GUARD();
+
+        ESP_UTILS_LOGE("OpenAI error code: %d", code);
     }));
 
     FunctionDefinition terminateChat("terminate_chat", "Back down. 退下吧");
